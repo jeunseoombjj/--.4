@@ -1,0 +1,1150 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 서빙 로봇 자율주행 & 센서 시뮬레이션</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans KR', sans-serif;
+            background-color: #0f172a;
+            color: #f8fafc;
+            overflow-x: hidden;
+        }
+        /* 커스텀 스크롤바 */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #1e293b; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+        .canvas-container {
+            background-image: 
+                radial-gradient(#334155 1px, transparent 1px),
+                linear-gradient(to right, rgba(30, 41, 59, 0.5) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(30, 41, 59, 0.5) 1px, transparent 1px);
+            background-size: 40px 40px, 40px 40px, 40px 40px;
+        }
+        @keyframes pulse-ring {
+            0% { transform: scale(0.95); opacity: 0.8; }
+            50% { transform: scale(1.05); opacity: 0.4; }
+            100% { transform: scale(0.95); opacity: 0.8; }
+        }
+        .status-pulse {
+            animation: pulse-ring 2s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col lg:h-screen lg:overflow-hidden">
+
+    <!-- 상단 헤더 -->
+    <header class="bg-slate-900/90 border-b border-slate-800 px-6 py-3 flex flex-wrap items-center justify-between gap-4 shrink-0">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-500/30 text-xl">
+                🤖
+            </div>
+            <div>
+                <h1 class="text-lg font-bold tracking-tight text-white flex items-center gap-2">
+                    RoboServe AI <span class="text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">v2.5 Sensor Sim</span>
+                </h1>
+                <p class="text-xs text-slate-400">초음파 · 적외선 · 카메라 비전 기반 자율주행 및 음식 판별 시뮬레이터</p>
+            </div>
+        </div>
+
+        <!-- 로봇 실시간 상태 배지 및 컨트롤 -->
+        <div class="flex flex-wrap items-center gap-3">
+            <div class="flex items-center gap-2 bg-slate-800/80 px-3.5 py-1.5 rounded-xl border border-slate-700">
+                <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 status-pulse"></span>
+                <span class="text-xs text-slate-400">현재 상태:</span>
+                <span id="robot-status-text" class="text-sm font-bold text-emerald-400">대기 중 (Dock)</span>
+            </div>
+
+            <div class="flex items-center bg-slate-800 rounded-xl p-1 border border-slate-700">
+                <button id="speed-1x" onclick="setSpeed(1)" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-indigo-600 text-white transition">1x 속도</button>
+                <button id="speed-2x" onclick="setSpeed(2)" class="px-2.5 py-1 text-xs font-semibold rounded-lg text-slate-400 hover:text-white transition">2x 가속</button>
+            </div>
+
+            <button onclick="toggleObstacleMode()" id="btn-obstacle-mode" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition flex items-center gap-1.5">
+                <span>🚧</span> 동적 장애물 배치: OFF
+            </button>
+
+            <button onclick="resetSimulation()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition flex items-center gap-1.5">
+                <span>🔄</span> 초기화
+            </button>
+        </div>
+    </header>
+
+    <!-- 메인 2단 대시보드 레이아웃 -->
+    <main class="flex-1 flex flex-col lg:flex-row overflow-hidden">
+        
+        <!-- 좌측: 2D 탑다운 시뮬레이션 캔버스 영역 -->
+        <section class="flex-1 relative flex flex-col p-4 lg:p-6 min-h-[460px]">
+            <!-- 캔버스 상단 범례(Legend) -->
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs text-slate-300 bg-slate-900/70 px-4 py-2 rounded-xl border border-slate-800">
+                <div class="flex flex-wrap items-center gap-4">
+                    <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-cyan-400/40 border border-cyan-400"></span> 초음파(Ultrasonic)</span>
+                    <span class="flex items-center gap-1.5"><span class="w-3 h-0.5 bg-rose-500"></span> 적외선(IR)</span>
+                    <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-amber-400/30 border border-amber-400"></span> 카메라 비전(AI Vision)</span>
+                    <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-slate-600"></span> 고정 벽/장애물</span>
+                </div>
+                <div class="text-slate-400 hidden sm:block">💡 캔버스 빈 공간을 클릭하여 임시 장애물을 추가/제거할 수 있습니다.</div>
+            </div>
+
+            <!-- 캔버스 래퍼 -->
+            <div id="canvas-wrapper" class="flex-1 relative rounded-2xl overflow-hidden border border-slate-700/80 shadow-2xl canvas-container bg-slate-950">
+                <canvas id="simCanvas" class="w-full h-full block cursor-crosshair"></canvas>
+
+                <!-- 캔버스 우측 하단 미니 센서 오버레이 -->
+                <div class="absolute bottom-4 left-4 right-4 sm:right-auto bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-xl p-3 shadow-xl pointer-events-none flex flex-wrap gap-4 text-xs">
+                    <div>
+                        <div class="text-slate-400 text-[11px]">초음파 전방 거리</div>
+                        <div id="hud-ultrasonic" class="font-mono font-bold text-cyan-400 text-sm">150.0 cm</div>
+                    </div>
+                    <div class="border-l border-slate-700 pl-4">
+                        <div class="text-slate-400 text-[11px]">적외선(IR) 근접</div>
+                        <div id="hud-ir" class="font-mono font-bold text-emerald-400 text-sm">SAFE (OFF)</div>
+                    </div>
+                    <div class="border-l border-slate-700 pl-4">
+                        <div class="text-slate-400 text-[11px]">카메라 AI 객체 판별</div>
+                        <div id="hud-camera" class="font-bold text-amber-300 text-sm">스캔 대기 중</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 우측: 제어 및 센서 모니터링 패널 -->
+        <aside class="w-full lg:w-[430px] xl:w-[460px] bg-slate-900 border-t lg:border-t-0 lg:border-l border-slate-800 flex flex-col overflow-y-auto shrink-0">
+            
+            <!-- 1. 메뉴 복수 선택 및 테이블 지정 패널 -->
+            <div class="p-5 border-b border-slate-800">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-sm font-bold text-white flex items-center gap-2">
+                        <span class="w-5 h-5 rounded-md bg-indigo-500/20 text-indigo-400 flex items-center justify-center text-xs">1</span>
+                        메뉴 주문 (복수 선택 가능)
+                    </h2>
+                    <span id="selected-count" class="text-xs font-semibold text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded-md">0개 선택됨</span>
+                </div>
+
+                <!-- 6종 메뉴 그리드 -->
+                <div id="menu-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2 mb-4">
+                    <!-- JS로 동적 생성 -->
+                </div>
+
+                <!-- 목적지 테이블 선택 (Table 1 ~ 6) -->
+                <div class="mb-4">
+                    <label class="block text-xs font-semibold text-slate-400 mb-2">배달 목적지 테이블 선택 (Table 1 ~ 6)</label>
+                    <div id="table-selector" class="grid grid-cols-6 gap-1.5">
+                        <!-- JS로 동적 생성 -->
+                    </div>
+                </div>
+
+                <!-- 주문 및 출발 버튼 -->
+                <button id="btn-start-order" onclick="startOrder()" class="w-full py-3 px-4 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-lg shadow-indigo-600/30 active:scale-[0.99] transition flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
+                    <span>🚀</span> 주문 접수 및 로봇 주방 출발
+                </button>
+                <p id="form-warning" class="text-xs text-rose-400 mt-2 hidden text-center font-medium"></p>
+            </div>
+
+            <!-- 2. 실시간 3중 센서 텔레메트리 패널 -->
+            <div class="p-5 border-b border-slate-800 bg-slate-900/50">
+                <h2 class="text-sm font-bold text-white flex items-center gap-2 mb-3">
+                    <span class="w-5 h-5 rounded-md bg-cyan-500/20 text-cyan-400 flex items-center justify-center text-xs">2</span>
+                    실시간 3중 센서 & AI 비전 모니터
+                </h2>
+
+                <div class="grid grid-cols-2 gap-2.5 mb-3">
+                    <!-- 초음파 센서 카드 -->
+                    <div class="bg-slate-800/70 p-3 rounded-xl border border-slate-700/70">
+                        <div class="flex items-center justify-between text-xs text-slate-400 mb-1">
+                            <span>📡 초음파 센서</span>
+                            <span id="badge-us" class="px-1.5 py-0.2 rounded text-[10px] bg-cyan-500/20 text-cyan-300">ACTIVE</span>
+                        </div>
+                        <div id="panel-us-val" class="text-lg font-mono font-bold text-white">150.0 <span class="text-xs font-normal text-slate-400">cm</span></div>
+                        <div class="w-full bg-slate-700 h-1.5 rounded-full mt-2 overflow-hidden">
+                            <div id="panel-us-bar" class="bg-cyan-400 h-full transition-all duration-150" style="width: 100%"></div>
+                        </div>
+                    </div>
+
+                    <!-- 적외선 센서 카드 -->
+                    <div class="bg-slate-800/70 p-3 rounded-xl border border-slate-700/70">
+                        <div class="flex items-center justify-between text-xs text-slate-400 mb-1">
+                            <span>🔴 적외선(IR) 센서</span>
+                            <span id="badge-ir" class="px-1.5 py-0.2 rounded text-[10px] bg-emerald-500/20 text-emerald-300">CLEAR</span>
+                        </div>
+                        <div id="panel-ir-val" class="text-lg font-mono font-bold text-emerald-400">미감지 (OFF)</div>
+                        <div id="panel-ir-sub" class="text-[11px] text-slate-400 mt-1">근접 반사파 정상</div>
+                    </div>
+                </div>
+
+                <!-- 카메라 AI 비전 판별 박스 -->
+                <div class="bg-slate-800/90 p-3 rounded-xl border border-amber-500/30 relative overflow-hidden">
+                    <div class="flex items-center justify-between text-xs mb-1.5">
+                        <span class="font-semibold text-amber-300 flex items-center gap-1.5">📷 카메라 AI 객체 판별기</span>
+                        <span id="camera-mode-tag" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-700 text-slate-300">STANDBY</span>
+                    </div>
+                    <div id="panel-camera-result" class="text-xs text-slate-200 font-medium leading-relaxed bg-slate-950/60 p-2.5 rounded-lg border border-slate-700/60">
+                        대기 중: 주행 중 장애물 감지 또는 픽업 구역 도착 시 자동 가동됩니다.
+                    </div>
+                </div>
+            </div>
+
+            <!-- 3. 시뮬레이션 행동 판단 로그 -->
+            <div class="p-5 flex-1 flex flex-col min-h-[220px]">
+                <div class="flex items-center justify-between mb-2.5">
+                    <h2 class="text-sm font-bold text-white flex items-center gap-2">
+                        <span class="w-5 h-5 rounded-md bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-xs">3</span>
+                        자율주행 판단 및 센서 로그
+                    </h2>
+                    <button onclick="clearLogs()" class="text-[11px] text-slate-400 hover:text-white underline">로그 비우기</button>
+                </div>
+                <div id="log-container" class="flex-1 bg-slate-950 rounded-xl border border-slate-800 p-3 overflow-y-auto space-y-2 text-xs font-mono max-h-[260px]">
+                    <!-- 로그 아이템 추가 영역 -->
+                </div>
+            </div>
+
+        </aside>
+    </main>
+
+    <script>
+        /**
+         * ============================================================================
+         * 1. 데이터 모델 및 전역 상태 정의
+         * ============================================================================
+         */
+        const MENU_ITEMS = [
+            { id: 'steak', name: '안심 스테이크', icon: '🥩', color: '#f43f5e' },
+            { id: 'pasta', name: '트러플 파스타', icon: '🍝', color: '#f59e0b' },
+            { id: 'pizza', name: '화덕 피자', icon: '🍕', color: '#fb923c' },
+            { id: 'burger', name: '수제 버거', icon: '🍔', color: '#eab308' },
+            { id: 'salad', name: '시저 샐러드', icon: '🥗', color: '#22c55e' },
+            { id: 'coffee', name: '아이스 아메리카노', icon: '☕', color: '#38bdf8' }
+        ];
+
+        // 논리적 좌표계 (1000 x 650 기준 비율 스케일링으로 모든 화면 크기에서 규칙적인 간격 유지)
+        const WORLD_W = 1000;
+        const WORLD_H = 650;
+
+        // 상태 열거형
+        const ROBOT_STATE = {
+            IDLE: 'IDLE',                     // 대기 중
+            TO_KITCHEN: 'TO_KITCHEN',         // 1단계: 주방(특정 장소)으로 이동 중
+            AVOIDING: 'AVOIDING',             // 2단계: 센서로 벽/장애물 감지 후 회피 기동 중
+            VERIFY_FOOD: 'VERIFY_FOOD',       // 3단계-A: 주방 도착 후 카메라/근접 센서로 음식 일치 여부 판별
+            PICKUP: 'PICKUP',                 // 3단계-B: 음식 집기(적재)
+            TO_TABLE: 'TO_TABLE',             // 3단계-C: 지정 테이블로 이동 중
+            DELIVERING: 'DELIVERING',         // 테이블 도착 및 음식 내려놓기
+            COMPLETED: 'COMPLETED'            // 배달 완료
+        };
+
+        let simSpeed = 1;
+        let isObstaclePlacementMode = false;
+        let selectedMenus = new Set(['steak', 'pasta']); // 기본 2개 선택
+        let selectedTableId = 1;
+
+        // 공간 오브젝트 (주방, 충전 도크, 6개 테이블, 고정 벽, 동적 장애물)
+        const kitchenZone = { x: 110, y: 120, w: 150, h: 110, label: 'KITCHEN (음식 픽업 존)' };
+        const dockZone = { x: 110, y: 480, w: 120, h: 90, label: 'ROBOT DOCK (대기소)' };
+
+        // 6개의 테이블을 한눈에 보이도록 규칙적인 3열 x 2행 그리드로 배치
+        const tables = [
+            { id: 1, label: 'Table 1', x: 430, y: 150, r: 42, servedFoods: [] },
+            { id: 2, label: 'Table 2', x: 650, y: 150, r: 42, servedFoods: [] },
+            { id: 3, label: 'Table 3', x: 870, y: 150, r: 42, servedFoods: [] },
+            { id: 4, label: 'Table 4', x: 430, y: 470, r: 42, servedFoods: [] },
+            { id: 5, label: 'Table 5', x: 650, y: 470, r: 42, servedFoods: [] },
+            { id: 6, label: 'Table 6', x: 870, y: 470, r: 42, servedFoods: [] }
+        ];
+
+        // 주방과 테이블 사이 통로에 배치된 고정 벽(Wall) - 로봇이 직진 시 센서를 발동시켜 회피하도록 유도
+        const staticWalls = [
+            { id: 'wall-1', x: 250, y: 295, w: 110, h: 26, label: '중앙 파티션 벽', type: 'wall' },
+            { id: 'wall-2', x: 525, y: 295, w: 130, h: 26, label: '홀 기둥 벽', type: 'wall' }
+        ];
+
+        // 동적 장애물 (사용자 클릭 추가 또는 기본 배치된 가짜 음식/박스 장애물)
+        let dynamicObstacles = [
+            { id: 'obs-init-1', x: 310, y: 185, r: 22, label: '장애물(카트)', type: 'obstacle', icon: '📦' }
+        ];
+
+        // 로봇 객체
+        const robot = {
+            x: dockZone.x + dockZone.w / 2,
+            y: dockZone.y + dockZone.h / 2,
+            radius: 22,
+            angle: -Math.PI / 2, // 위쪽 방향
+            speed: 2.3,
+            state: ROBOT_STATE.IDLE,
+            prevStateBeforeAvoid: null,
+            targetX: 0,
+            targetY: 0,
+            avoidTimer: 0,
+            avoidTurnDir: 1, // 1: 우회전, -1: 좌회전
+            scanTimer: 0,
+            carryingFoods: [], // 적재된 음식 아이콘/이름 배열
+            kitchenFoodsReady: [], // 주방에 준비된 음식
+            // 센서 상태
+            sensors: {
+                ultrasonicDist: 150,
+                irTriggered: false,
+                cameraActive: false,
+                cameraLabel: '대기 중',
+                cameraBox: null, // {x, y, w, h, label, isFood}
+                detectedObject: null
+            }
+        };
+
+        /**
+         * ============================================================================
+         * 2. UI 초기화 및 이벤트 바인딩
+         * ============================================================================
+         */
+        function initUI() {
+            const menuGrid = document.getElementById('menu-grid');
+            menuGrid.innerHTML = MENU_ITEMS.map(item => {
+                const isSelected = selectedMenus.has(item.id);
+                return `
+                    <button type="button" onclick="toggleMenu('${item.id}')" id="menu-btn-${item.id}"
+                        class="flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
+                            isSelected 
+                            ? 'bg-indigo-600/25 border-indigo-500 text-white shadow-sm' 
+                            : 'bg-slate-800/60 border-slate-700/70 text-slate-300 hover:bg-slate-800'
+                        }">
+                        <span class="text-xl">${item.icon}</span>
+                        <div class="flex-1 min-w-0">
+                            <div class="text-xs font-bold truncate">${item.name}</div>
+                            <div class="text-[10px] ${isSelected ? 'text-indigo-300' : 'text-slate-500'}">
+                                ${isSelected ? '✓ 선택됨' : '클릭하여 추가'}
+                            </div>
+                        </div>
+                    </button>
+                `;
+            }).join('');
+
+            const tableSelector = document.getElementById('table-selector');
+            tableSelector.innerHTML = tables.map(t => {
+                const isSelected = t.id === selectedTableId;
+                return `
+                    <button type="button" onclick="selectTable(${t.id})" id="table-btn-${t.id}"
+                        class="py-2 rounded-xl text-xs font-bold border transition-all ${
+                            isSelected
+                            ? 'bg-emerald-600 border-emerald-400 text-white shadow-md shadow-emerald-600/20'
+                            : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white hover:bg-slate-700'
+                        }">
+                        T${t.id}
+                    </button>
+                `;
+            }).join('');
+
+            updateSelectedCount();
+            addLog('시스템 초기화 완료. 메뉴(복수 선택 가능)와 테이블을 선택한 뒤 출발 버튼을 눌러주세요.', 'info');
+        }
+
+        function toggleMenu(id) {
+            if (robot.state !== ROBOT_STATE.IDLE && robot.state !== ROBOT_STATE.COMPLETED) {
+                showWarning('로봇이 임무를 수행 중입니다. 완료 후 새로운 주문을 넣어주세요.');
+                return;
+            }
+            hideWarning();
+            if (selectedMenus.has(id)) {
+                selectedMenus.delete(id);
+            } else {
+                selectedMenus.add(id);
+            }
+            initUI();
+        }
+
+        function selectTable(id) {
+            if (robot.state !== ROBOT_STATE.IDLE && robot.state !== ROBOT_STATE.COMPLETED) {
+                showWarning('로봇이 임무를 수행 중입니다.');
+                return;
+            }
+            hideWarning();
+            selectedTableId = id;
+            initUI();
+        }
+
+        function updateSelectedCount() {
+            document.getElementById('selected-count').textContent = `${selectedMenus.size}개 선택됨`;
+        }
+
+        function showWarning(msg) {
+            const el = document.getElementById('form-warning');
+            el.textContent = msg;
+            el.classList.remove('hidden');
+        }
+
+        function hideWarning() {
+            document.getElementById('form-warning').classList.add('hidden');
+        }
+
+        function setSpeed(speed) {
+            simSpeed = speed;
+            document.getElementById('speed-1x').className = speed === 1 
+                ? 'px-2.5 py-1 text-xs font-semibold rounded-lg bg-indigo-600 text-white transition'
+                : 'px-2.5 py-1 text-xs font-semibold rounded-lg text-slate-400 hover:text-white transition';
+            document.getElementById('speed-2x').className = speed === 2 
+                ? 'px-2.5 py-1 text-xs font-semibold rounded-lg bg-indigo-600 text-white transition'
+                : 'px-2.5 py-1 text-xs font-semibold rounded-lg text-slate-400 hover:text-white transition';
+            addLog(`시뮬레이션 속도가 ${speed}x로 변경되었습니다.`, 'info');
+        }
+
+        function toggleObstacleMode() {
+            isObstaclePlacementMode = !isObstaclePlacementMode;
+            const btn = document.getElementById('btn-obstacle-mode');
+            if (isObstaclePlacementMode) {
+                btn.innerHTML = '<span>🚧</span> 동적 장애물 배치: ON (캔버스 클릭)';
+                btn.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500 text-slate-950 border border-amber-400 shadow-lg shadow-amber-500/30 transition flex items-center gap-1.5';
+            } else {
+                btn.innerHTML = '<span>🚧</span> 동적 장애물 배치: OFF';
+                btn.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition flex items-center gap-1.5';
+            }
+        }
+
+        function addLog(message, type = 'info') {
+            const container = document.getElementById('log-container');
+            const now = new Date();
+            const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+            
+            let badgeColor = 'text-slate-400';
+            let borderClass = 'border-slate-800';
+            if (type === 'sensor') { badgeColor = 'text-cyan-400'; borderClass = 'border-cyan-900/60 bg-cyan-950/20'; }
+            if (type === 'camera') { badgeColor = 'text-amber-400'; borderClass = 'border-amber-900/60 bg-amber-950/20'; }
+            if (type === 'success') { badgeColor = 'text-emerald-400'; borderClass = 'border-emerald-900/60 bg-emerald-950/20'; }
+            if (type === 'avoid') { badgeColor = 'text-rose-400'; borderClass = 'border-rose-900/60 bg-rose-950/20'; }
+
+            const div = document.createElement('div');
+            div.className = `p-2 rounded-lg border ${borderClass} leading-relaxed`;
+            div.innerHTML = `<span class="text-slate-500 mr-1.5">[${timeStr}]</span><span class="${badgeColor}">${message}</span>`;
+            container.prepend(div);
+        }
+
+        function clearLogs() {
+            document.getElementById('log-container').innerHTML = '';
+        }
+
+        /**
+         * ============================================================================
+         * 3. 주문 시작 및 로봇 자율주행 상태 머신 (State Machine)
+         * ============================================================================
+         */
+        function startOrder() {
+            if (selectedMenus.size === 0) {
+                showWarning('최소 1개 이상의 메뉴를 선택해주세요!');
+                return;
+            }
+            hideWarning();
+
+            const orderedItems = MENU_ITEMS.filter(m => selectedMenus.has(m.id));
+            const menuNames = orderedItems.map(m => `${m.icon}${m.name}`).join(', ');
+
+            // 주방에 주문된 음식 세팅
+            robot.kitchenFoodsReady = orderedItems;
+            robot.carryingFoods = [];
+            robot.targetX = kitchenZone.x + kitchenZone.w / 2;
+            robot.targetY = kitchenZone.y + kitchenZone.h + 28; // 주방 픽업 라인 앞
+            robot.state = ROBOT_STATE.TO_KITCHEN;
+            robot.sensors.cameraActive = false;
+            robot.sensors.cameraBox = null;
+
+            document.getElementById('btn-start-order').disabled = true;
+            updateStatusBadge('주방 픽업 존으로 이동 중', 'bg-indigo-400', 'text-indigo-300');
+            addLog(`📋 신규 주문 접수: [${menuNames}] → 목적지: Table ${selectedTableId}`, 'info');
+            addLog(`🚀 [1단계] 주방 픽업 구역(특정 장소)을 향해 자율주행을 시작합니다.`, 'info');
+        }
+
+        function resetSimulation() {
+            robot.x = dockZone.x + dockZone.w / 2;
+            robot.y = dockZone.y + dockZone.h / 2;
+            robot.angle = -Math.PI / 2;
+            robot.state = ROBOT_STATE.IDLE;
+            robot.carryingFoods = [];
+            robot.kitchenFoodsReady = [];
+            robot.avoidTimer = 0;
+            robot.scanTimer = 0;
+            robot.sensors = {
+                ultrasonicDist: 150,
+                irTriggered: false,
+                cameraActive: false,
+                cameraLabel: '대기 중',
+                cameraBox: null,
+                detectedObject: null
+            };
+            tables.forEach(t => t.servedFoods = []);
+            dynamicObstacles = [
+                { id: 'obs-init-1', x: 310, y: 185, r: 22, label: '장애물(카트)', type: 'obstacle', icon: '📦' }
+            ];
+            document.getElementById('btn-start-order').disabled = false;
+            updateStatusBadge('대기 중 (Dock)', 'bg-emerald-400', 'text-emerald-400');
+            addLog('🔄 시뮬레이션이 초기 상태로 리셋되었습니다.', 'info');
+        }
+
+        function updateStatusBadge(text, dotColorClass, textColorClass) {
+            document.getElementById('robot-status-text').textContent = text;
+            document.getElementById('robot-status-text').className = `text-sm font-bold ${textColorClass}`;
+            document.getElementById('status-dot').className = `w-2.5 h-2.5 rounded-full ${dotColorClass} status-pulse`;
+        }
+
+        /**
+         * ============================================================================
+         * 4. 센서 시뮬레이션 (초음파, 적외선, 카메라 비전) 및 충돌/회피 로직
+         * ============================================================================
+         */
+        // 점(px, py)과 사각형(rx, ry, rw, rh) 사이의 최단 거리
+        function distToRect(px, py, rx, ry, rw, rh) {
+            const cx = Math.max(rx, Math.min(px, rx + rw));
+            const cy = Math.max(ry, Math.min(py, ry + rh));
+            return Math.hypot(px - cx, py - cy);
+        }
+
+        // 전방 레이캐스팅을 통한 초음파 & 적외선 센서 감지
+        function scanForwardSensors() {
+            const maxUsRange = 140; // 초음파 최대 탐지 거리
+            const irRange = 68;     // 적외선 근접 감지 거리
+            const rayAngles = [-0.32, -0.16, 0, 0.16, 0.32]; // 부채꼴 5개 빔
+
+            let minDist = maxUsRange;
+            let hitObj = null;
+
+            for (let step = 24; step <= maxUsRange; step += 4) {
+                for (let aOffset of rayAngles) {
+                    const checkAngle = robot.angle + aOffset;
+                    const sx = robot.x + Math.cos(checkAngle) * step;
+                    const sy = robot.y + Math.sin(checkAngle) * step;
+
+                    // 1) 외곽 벽 체크
+                    if (sx < 25 || sx > WORLD_W - 25 || sy < 25 || sy > WORLD_H - 25) {
+                        if (step < minDist) {
+                            minDist = step;
+                            hitObj = { type: 'wall', label: '외곽 벽(Boundary)', x: sx, y: sy, w: 30, h: 30 };
+                        }
+                    }
+
+                    // 2) 고정 벽(staticWalls) 체크
+                    for (let w of staticWalls) {
+                        if (sx >= w.x && sx <= w.x + w.w && sy >= w.y && sy <= w.y + w.h) {
+                            if (step < minDist) {
+                                minDist = step;
+                                hitObj = { type: 'wall', label: w.label, x: w.x, y: w.y, w: w.w, h: w.h };
+                            }
+                        }
+                    }
+
+                    // 3) 동적 장애물(dynamicObstacles) 체크
+                    for (let obs of dynamicObstacles) {
+                        if (Math.hypot(sx - obs.x, sy - obs.y) <= obs.r) {
+                            if (step < minDist) {
+                                minDist = step;
+                                hitObj = { type: 'obstacle', label: obs.label, x: obs.x - obs.r, y: obs.y - obs.r, w: obs.r * 2, h: obs.r * 2 };
+                            }
+                        }
+                    }
+
+                    // 4) 테이블(tables) 체크 (목적지 테이블이 아니거나, 주방 가는 길에 테이블이 막고 있을 때)
+                    for (let t of tables) {
+                        const isDestTable = (robot.state === ROBOT_STATE.TO_TABLE && t.id === selectedTableId);
+                        if (!isDestTable && Math.hypot(sx - t.x, sy - t.y) <= t.r) {
+                            if (step < minDist) {
+                                minDist = step;
+                                hitObj = { type: 'wall', label: `${t.label} (테이블 장애물)`, x: t.x - t.r, y: t.y - t.r, w: t.r * 2, h: t.r * 2 };
+                            }
+                        }
+                    }
+                }
+                if (hitObj) break;
+            }
+
+            robot.sensors.ultrasonicDist = Math.max(0, minDist - robot.radius);
+            robot.sensors.irTriggered = (robot.sensors.ultrasonicDist <= irRange && hitObj !== null);
+            robot.sensors.detectedObject = hitObj;
+
+            return { dist: robot.sensors.ultrasonicDist, ir: robot.sensors.irTriggered, hitObj };
+        }
+
+        // 각도 정규화 (-PI ~ PI)
+        function normalizeAngle(a) {
+            while (a > Math.PI) a -= Math.PI * 2;
+            while (a < -Math.PI) a += Math.PI * 2;
+            return a;
+        }
+
+        // 좌측 vs 우측 여유 공간을 비교하여 최적의 회피 방향 결정
+        function decideAvoidDirection() {
+            const leftAngle = robot.angle - Math.PI / 2.2;
+            const rightAngle = robot.angle + Math.PI / 2.2;
+            const probeDist = 90;
+
+            const lx = robot.x + Math.cos(leftAngle) * probeDist;
+            const ly = robot.y + Math.sin(leftAngle) * probeDist;
+            const rx = robot.x + Math.cos(rightAngle) * probeDist;
+            const ry = robot.y + Math.sin(rightAngle) * probeDist;
+
+            // 화면 밖이거나 벽에 가까운 쪽 피하기
+            let leftBlocked = (lx < 50 || lx > WORLD_W - 50 || ly < 50 || ly > WORLD_H - 50);
+            let rightBlocked = (rx < 50 || rx > WORLD_W - 50 || ry < 50 || ry > WORLD_H - 50);
+
+            for (let w of staticWalls) {
+                if (distToRect(lx, ly, w.x, w.y, w.w, w.h) < 35) leftBlocked = true;
+                if (distToRect(rx, ry, w.x, w.y, w.w, w.h) < 35) rightBlocked = true;
+            }
+
+            if (leftBlocked && !rightBlocked) return 1;  // 우회전
+            if (rightBlocked && !leftBlocked) return -1; // 좌회전
+
+            // 둘 다 열려 있으면 목표 지점 방향에 유리한 쪽 선택
+            const toTarget = Math.atan2(robot.targetY - robot.y, robot.targetX - robot.x);
+            const diff = normalizeAngle(toTarget - robot.angle);
+            return diff >= 0 ? 1 : -1;
+        }
+
+        /**
+         * ============================================================================
+         * 5. 물리 업데이트 루프 (60fps)
+         * ============================================================================
+         */
+        function updateSimulation() {
+            for (let step = 0; step < simSpeed; step++) {
+                stepPhysics();
+            }
+            updateSensorDashboardUI();
+        }
+
+        function stepPhysics() {
+            const sensorData = scanForwardSensors();
+
+            // 1) 대기 또는 완료 상태
+            if (robot.state === ROBOT_STATE.IDLE || robot.state === ROBOT_STATE.COMPLETED) {
+                return;
+            }
+
+            // 2) 주방 도착 후 카메라 센서로 주문 음식 일치 여부 검증 단계
+            if (robot.state === ROBOT_STATE.VERIFY_FOOD) {
+                robot.scanTimer++;
+                robot.sensors.cameraActive = true;
+                robot.sensors.cameraBox = {
+                    x: kitchenZone.x + 15,
+                    y: kitchenZone.y + 15,
+                    w: kitchenZone.w - 30,
+                    h: kitchenZone.h - 30,
+                    label: `AI 음식 검증 중... (${Math.min(100, Math.round(robot.scanTimer / 75 * 100))}%)`,
+                    isFood: true
+                };
+
+                if (robot.scanTimer >= 75) {
+                    const names = robot.kitchenFoodsReady.map(f => f.name).join(', ');
+                    robot.sensors.cameraLabel = `검증 완료: 주문 음식(${names}) 일치!`;
+                    addLog(`📷 [3단계-카메라 판별] 주방 픽업대의 음식이 지시받은 [${names}]임을 99.4% 신뢰도로 확인했습니다!`, 'camera');
+                    robot.state = ROBOT_STATE.PICKUP;
+                    robot.scanTimer = 0;
+                }
+                return;
+            }
+
+            // 3) 음식 픽업(적재) 단계
+            if (robot.state === ROBOT_STATE.PICKUP) {
+                robot.scanTimer++;
+                if (robot.scanTimer >= 35) {
+                    robot.carryingFoods = [...robot.kitchenFoodsReady];
+                    robot.kitchenFoodsReady = [];
+                    robot.sensors.cameraActive = false;
+                    robot.sensors.cameraBox = null;
+
+                    const destTable = tables.find(t => t.id === selectedTableId);
+                    // 테이블 앞 정차 위치 설정
+                    robot.targetX = destTable.x;
+                    robot.targetY = destTable.y + destTable.r + 30;
+                    robot.state = ROBOT_STATE.TO_TABLE;
+
+                    updateStatusBadge(`Table ${selectedTableId}로 음식 배달 중`, 'bg-violet-400', 'text-violet-300');
+                    addLog(`🦾 음식을 안전하게 적재했습니다. Table ${selectedTableId}번으로 자율주행 배달을 시작합니다.`, 'success');
+                }
+                return;
+            }
+
+            // 4) 테이블 도착 후 음식 서빙 단계
+            if (robot.state === ROBOT_STATE.DELIVERING) {
+                robot.scanTimer++;
+                const destTable = tables.find(t => t.id === selectedTableId);
+                robot.sensors.cameraActive = true;
+                robot.sensors.cameraBox = {
+                    x: destTable.x - destTable.r,
+                    y: destTable.y - destTable.r,
+                    w: destTable.r * 2,
+                    h: destTable.r * 2,
+                    label: `Table ${destTable.id} 서빙 위치 확인 완료`,
+                    isFood: true
+                };
+
+                if (robot.scanTimer >= 45) {
+                    destTable.servedFoods = [...robot.carryingFoods];
+                    robot.carryingFoods = [];
+                    robot.sensors.cameraActive = false;
+                    robot.sensors.cameraBox = null;
+                    robot.sensors.cameraLabel = `Table ${destTable.id} 배달 완료`;
+                    robot.state = ROBOT_STATE.COMPLETED;
+
+                    document.getElementById('btn-start-order').disabled = false;
+                    updateStatusBadge(`Table ${destTable.id} 배달 완료!`, 'bg-emerald-400', 'text-emerald-400');
+                    addLog(`🎉 [배달 완료] Table ${destTable.id}에 주문하신 모든 음식을 안전하게 전달했습니다!`, 'success');
+                }
+                return;
+            }
+
+            // 5) 회피 기동 중(AVOIDING) 로직
+            if (robot.state === ROBOT_STATE.AVOIDING) {
+                robot.avoidTimer--;
+                // 회피 방향으로 회전하면서 전진
+                robot.angle = normalizeAngle(robot.angle + robot.avoidTurnDir * 0.045);
+
+                // 전방이 완전히 막히지 않았다면 회피 전진
+                if (sensorData.dist > 22) {
+                    robot.x += Math.cos(robot.angle) * (robot.speed * 0.85);
+                    robot.y += Math.sin(robot.angle) * (robot.speed * 0.85);
+                } else {
+                    // 너무 가까우면 제자리 회전 강화
+                    robot.angle = normalizeAngle(robot.angle + robot.avoidTurnDir * 0.08);
+                }
+
+                if (robot.avoidTimer <= 0 && !sensorData.ir) {
+                    robot.state = robot.prevStateBeforeAvoid;
+                    robot.sensors.cameraActive = false;
+                    robot.sensors.cameraBox = null;
+                    const destName = robot.state === ROBOT_STATE.TO_KITCHEN ? '주방 픽업 존' : `Table ${selectedTableId}`;
+                    updateStatusBadge(`${destName}으로 이동 중`, 'bg-indigo-400', 'text-indigo-300');
+                    addLog(`✅ 장애물 회피 완료! 방향을 재정렬하여 [${destName}]으로 직진합니다.`, 'info');
+                }
+                return;
+            }
+
+            // 6) 일반 주행 중 (TO_KITCHEN 또는 TO_TABLE)
+            const distToTarget = Math.hypot(robot.targetX - robot.x, robot.targetY - robot.y);
+
+            // 목표 지점 도착 체크
+            if (distToTarget < 14) {
+                if (robot.state === ROBOT_STATE.TO_KITCHEN) {
+                    // 주방 도착 -> 위쪽(주방 쪽)을 바라보게 정렬 후 3단계 검증 시작
+                    robot.angle = -Math.PI / 2;
+                    robot.state = ROBOT_STATE.VERIFY_FOOD;
+                    robot.scanTimer = 0;
+                    updateStatusBadge('주방 도착 · 카메라 음식 판별 중', 'bg-amber-400', 'text-amber-300');
+                    addLog(`📍 [3단계] 주방 픽업 구역 도착! 카메라 및 근접 센서를 가동해 지시받은 음식이 맞는지 판별합니다.`, 'camera');
+                    return;
+                } else if (robot.state === ROBOT_STATE.TO_TABLE) {
+                    // 테이블 도착 -> 테이블 쪽을 바라보며 서빙 시작
+                    const destTable = tables.find(t => t.id === selectedTableId);
+                    robot.angle = Math.atan2(destTable.y - robot.y, destTable.x - robot.x);
+                    robot.state = ROBOT_STATE.DELIVERING;
+                    robot.scanTimer = 0;
+                    updateStatusBadge(`Table ${selectedTableId} 도착 · 서빙 중`, 'bg-emerald-400', 'text-emerald-300');
+                    addLog(`📍 Table ${selectedTableId}에 도착했습니다. 음식을 내려놓습니다.`, 'success');
+                    return;
+                }
+            }
+
+            // 2단계 핵심 로직: 직진 중 초음파/적외선 센서가 전방 물체를 감지한 경우
+            if (sensorData.ir && sensorData.hitObj) {
+                // 카메라 센서 작동하여 음식인지 장애물/벽인지 판별
+                robot.prevStateBeforeAvoid = robot.state;
+                robot.state = ROBOT_STATE.AVOIDING;
+                robot.avoidTimer = 38;
+                robot.avoidTurnDir = decideAvoidDirection();
+
+                robot.sensors.cameraActive = true;
+                robot.sensors.cameraBox = {
+                    x: sensorData.hitObj.x,
+                    y: sensorData.hitObj.y,
+                    w: sensorData.hitObj.w,
+                    h: sensorData.hitObj.h,
+                    label: `AI 판별: ${sensorData.hitObj.label} (음식 아님 → 회피)`,
+                    isFood: false
+                };
+                robot.sensors.cameraLabel = `벽/장애물(${sensorData.hitObj.label}) 판별 → ${robot.avoidTurnDir > 0 ? '우측' : '좌측'} 회피`;
+
+                updateStatusBadge('장애물 감지 · AI 판별 및 회피 중', 'bg-rose-500', 'text-rose-400');
+                addLog(`📡 [2단계-센서 감지] 초음파(${sensorData.dist.toFixed(1)}cm) & 적외선(IR) 전방 물체 감지!`, 'sensor');
+                addLog(`📷 [카메라 판별] 목표 음식이 아닌 '${sensorData.hitObj.label}'(장애물)로 판별되어 ${robot.avoidTurnDir > 0 ? '우측' : '좌측'}으로 방향을 전환합니다.`, 'avoid');
+                return;
+            }
+
+            // 목표 지점을 향해 부드럽게 조향 및 직진
+            const desiredAngle = Math.atan2(robot.targetY - robot.y, robot.targetX - robot.x);
+            const angleDiff = normalizeAngle(desiredAngle - robot.angle);
+            robot.angle = normalizeAngle(robot.angle + angleDiff * 0.12);
+
+            // 각도가 어느 정도 정렬되면 전진
+            if (Math.abs(angleDiff) < 0.8) {
+                robot.x += Math.cos(robot.angle) * robot.speed;
+                robot.y += Math.sin(robot.angle) * robot.speed;
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 6. 우측 대시보드 실시간 센서 수치 업데이트
+         * ============================================================================
+         */
+        function updateSensorDashboardUI() {
+            const us = robot.sensors.ultrasonicDist;
+            const ir = robot.sensors.irTriggered;
+
+            // HUD & 우측 패널 초음파
+            document.getElementById('hud-ultrasonic').textContent = `${us.toFixed(1)} cm`;
+            document.getElementById('panel-us-val').innerHTML = `${us.toFixed(1)} <span class="text-xs font-normal text-slate-400">cm</span>`;
+            const pct = Math.min(100, Math.max(5, (us / 120) * 100));
+            const bar = document.getElementById('panel-us-bar');
+            bar.style.width = `${pct}%`;
+            bar.className = us < 50 ? 'bg-rose-500 h-full transition-all duration-100' : 'bg-cyan-400 h-full transition-all duration-100';
+
+            // HUD & 우측 패널 적외선
+            const hudIr = document.getElementById('hud-ir');
+            const panelIr = document.getElementById('panel-ir-val');
+            const badgeIr = document.getElementById('badge-ir');
+            if (ir) {
+                hudIr.textContent = 'ALERT (ON)';
+                hudIr.className = 'font-mono font-bold text-rose-400 text-sm';
+                panelIr.textContent = '물체 감지 (ON)';
+                panelIr.className = 'text-lg font-mono font-bold text-rose-400';
+                badgeIr.textContent = 'TRIGGERED';
+                badgeIr.className = 'px-1.5 py-0.2 rounded text-[10px] bg-rose-500/20 text-rose-300';
+                document.getElementById('panel-ir-sub').textContent = '전방 근접 반사파 감지됨';
+            } else {
+                hudIr.textContent = 'SAFE (OFF)';
+                hudIr.className = 'font-mono font-bold text-emerald-400 text-sm';
+                panelIr.textContent = '미감지 (OFF)';
+                panelIr.className = 'text-lg font-mono font-bold text-emerald-400';
+                badgeIr.textContent = 'CLEAR';
+                badgeIr.className = 'px-1.5 py-0.2 rounded text-[10px] bg-emerald-500/20 text-emerald-300';
+                document.getElementById('panel-ir-sub').textContent = '근접 반사파 정상';
+            }
+
+            // 카메라 비전 패널
+            const hudCam = document.getElementById('hud-camera');
+            const camTag = document.getElementById('camera-mode-tag');
+            const camRes = document.getElementById('panel-camera-result');
+            if (robot.sensors.cameraActive) {
+                hudCam.textContent = robot.sensors.cameraBox?.isFood ? '음식 검증 스캔 중' : '장애물 판별 & 회피';
+                camTag.textContent = 'VISION ACTIVE';
+                camTag.className = 'text-[10px] px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 font-bold';
+                camRes.textContent = robot.sensors.cameraBox?.label || robot.sensors.cameraLabel;
+            } else {
+                hudCam.textContent = robot.sensors.cameraLabel;
+                camTag.textContent = 'STANDBY';
+                camTag.className = 'text-[10px] px-2 py-0.5 rounded-full bg-slate-700 text-slate-300';
+                if (robot.state === ROBOT_STATE.TO_KITCHEN || robot.state === ROBOT_STATE.TO_TABLE) {
+                    camRes.textContent = '자율주행 중: 초음파/적외선 센서 경계 모드 (이상 감지 시 카메라 즉시 전환)';
+                }
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 7. 2D 캔버스 렌더링 (반응형 스케일링 및 고대비 센서 시각화)
+         * ============================================================================
+         */
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function resizeCanvas() {
+            const wrapper = document.getElementById('canvas-wrapper');
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = wrapper.clientWidth * dpr;
+            canvas.height = wrapper.clientHeight * dpr;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // 캔버스 클릭으로 동적 장애물 추가/제거
+        canvas.addEventListener('click', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = WORLD_W / rect.width;
+            const scaleY = WORLD_H / rect.height;
+            const wx = (e.clientX - rect.left) * scaleX;
+            const wy = (e.clientY - rect.top) * scaleY;
+
+            // 기존 동적 장애물 클릭 시 제거
+            const existingIdx = dynamicObstacles.findIndex(o => Math.hypot(o.x - wx, o.y - wy) <= o.r + 10);
+            if (existingIdx !== -1) {
+                const removed = dynamicObstacles.splice(existingIdx, 1)[0];
+                addLog(`🗑️ 동적 장애물 [${removed.label}]이(가) 제거되었습니다.`, 'info');
+                return;
+            }
+
+            // 로봇, 주방, 테이블 위에는 배치 방지
+            if (Math.hypot(robot.x - wx, robot.y - wy) < 55) return;
+            for (let t of tables) {
+                if (Math.hypot(t.x - wx, t.y - wy) < t.r + 30) return;
+            }
+            if (wx > kitchenZone.x - 20 && wx < kitchenZone.x + kitchenZone.w + 20 &&
+                wy > kitchenZone.y - 20 && wy < kitchenZone.y + kitchenZone.h + 20) return;
+
+            const fakeItems = [
+                { label: '장애물(떨어진 박스)', icon: '📦' },
+                { label: '장애물(가짜 음식 모형)', icon: '🧸' },
+                { label: '장애물(서빙 카트)', icon: '🛒' }
+            ];
+            const pick = fakeItems[dynamicObstacles.length % fakeItems.length];
+            dynamicObstacles.push({
+                id: 'obs-' + Date.now(),
+                x: wx,
+                y: wy,
+                r: 22,
+                label: pick.label,
+                type: 'obstacle',
+                icon: pick.icon
+            });
+            addLog(`🚧 캔버스에 새로운 [${pick.label}]이(가) 배치되었습니다. 로봇이 센서로 감지하여 회피합니다.`, 'avoid');
+        });
+
+        function drawRoundRect(x, y, w, h, r) {
+            ctx.beginPath();
+            ctx.roundRect(x, y, w, h, r);
+        }
+
+        function renderCanvas() {
+            const dpr = window.devicePixelRatio || 1;
+            ctx.save();
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 논리 좌표계(1000x650)를 실제 캔버스 크기에 맞춤
+            const scaleX = canvas.width / WORLD_W;
+            const scaleY = canvas.height / WORLD_H;
+            ctx.scale(scaleX, scaleY);
+
+            // 1) 외곽 안전 경계선
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 4;
+            drawRoundRect(16, 16, WORLD_W - 32, WORLD_H - 32, 18);
+            ctx.stroke();
+
+            // 2) 로봇 대기소 (DOCK)
+            ctx.fillStyle = 'rgba(16, 185, 129, 0.08)';
+            ctx.strokeStyle = 'rgba(16, 185, 129, 0.4)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([6, 4]);
+            drawRoundRect(dockZone.x, dockZone.y, dockZone.w, dockZone.h, 14);
+            ctx.fill();
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#6ee7b7';
+            ctx.font = 'bold 11px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('⚡ ROBOT DOCK', dockZone.x + dockZone.w / 2, dockZone.y + dockZone.h - 10);
+
+            // 3) 주방 픽업 구역 (KITCHEN - 특정 장소)
+            ctx.fillStyle = 'rgba(245, 158, 11, 0.12)';
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 2.5;
+            drawRoundRect(kitchenZone.x, kitchenZone.y, kitchenZone.w, kitchenZone.h, 16);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#fbbf24';
+            ctx.font = 'bold 13px "Noto Sans KR", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('👨‍🍳 주방 픽업 존', kitchenZone.x + kitchenZone.w / 2, kitchenZone.y + 24);
+
+            // 주방 카운터 위에 준비된 음식 표시
+            if (robot.kitchenFoodsReady.length > 0) {
+                ctx.font = '22px sans-serif';
+                const icons = robot.kitchenFoodsReady.map(f => f.icon).join(' ');
+                ctx.fillText(icons, kitchenZone.x + kitchenZone.w / 2, kitchenZone.y + 66);
+                ctx.font = '11px "Noto Sans KR", sans-serif';
+                ctx.fillStyle = '#fde68a';
+                ctx.fillText('픽업 대기 중', kitchenZone.x + kitchenZone.w / 2, kitchenZone.y + 92);
+            } else {
+                ctx.font = '11px "Noto Sans KR", sans-serif';
+                ctx.fillStyle = '#94a3b8';
+                ctx.fillText('(주문 시 음식 준비)', kitchenZone.x + kitchenZone.w / 2, kitchenZone.y + 65);
+            }
+
+            // 4) 규칙적인 간격의 6개 테이블 (Table 1 ~ 6)
+            tables.forEach(t => {
+                const isSelected = t.id === selectedTableId;
+                // 테이블 그림자 및 외곽
+                ctx.beginPath();
+                ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
+                ctx.fillStyle = isSelected ? 'rgba(99, 102, 241, 0.22)' : 'rgba(30, 41, 59, 0.9)';
+                ctx.fill();
+                ctx.lineWidth = isSelected ? 3 : 2;
+                ctx.strokeStyle = isSelected ? '#818cf8' : '#475569';
+                ctx.stroke();
+
+                // 의자 4개 장식
+                const chairOffsets = [[-t.r - 8, 0], [t.r + 8, 0], [0, -t.r - 8], [0, t.r + 8]];
+                ctx.fillStyle = '#334155';
+                chairOffsets.forEach(([ox, oy]) => {
+                    ctx.beginPath();
+                    ctx.arc(t.x + ox, t.y + oy, 7, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+
+                // 테이블 번호 라벨
+                ctx.fillStyle = isSelected ? '#c7d2fe' : '#e2e8f0';
+                ctx.font = 'bold 13px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(t.label, t.x, t.y - (t.servedFoods.length > 0 ? 8 : -4));
+
+                // 배달 완료된 음식이 있으면 테이블 위에 렌더링
+                if (t.servedFoods.length > 0) {
+                    ctx.font = '18px sans-serif';
+                    ctx.fillText(t.servedFoods.map(f => f.icon).join(''), t.x, t.y + 18);
+                }
+            });
+
+            // 5) 고정 벽 (Walls)
+            staticWalls.forEach(w => {
+                ctx.fillStyle = '#475569';
+                ctx.strokeStyle = '#94a3b8';
+                ctx.lineWidth = 1.5;
+                drawRoundRect(w.x, w.y, w.w, w.h, 6);
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.fillStyle = '#f8fafc';
+                ctx.font = 'bold 10px "Noto Sans KR", sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(w.label, w.x + w.w / 2, w.y + w.h / 2 + 3.5);
+            });
+
+            // 6) 동적 장애물 (가짜 음식/박스 등)
+            dynamicObstacles.forEach(obs => {
+                ctx.beginPath();
+                ctx.arc(obs.x, obs.y, obs.r, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(244, 63, 94, 0.2)';
+                ctx.fill();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#fb7185';
+                ctx.stroke();
+
+                ctx.font = '18px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(obs.icon, obs.x, obs.y + 6);
+            });
+
+            // 7) 목표 경로 가이드 점선 (주행 중일 때)
+            if (robot.state === ROBOT_STATE.TO_KITCHEN || robot.state === ROBOT_STATE.TO_TABLE || robot.state === ROBOT_STATE.AVOIDING) {
+                ctx.beginPath();
+                ctx.moveTo(robot.x, robot.y);
+                ctx.lineTo(robot.targetX, robot.targetY);
+                ctx.strokeStyle = 'rgba(99, 102, 241, 0.35)';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([6, 6]);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+
+            // 8) 로봇 센서 빔 시각화 (초음파 부채꼴 + 적외선 레이저)
+            const usVisualDist = Math.min(130, robot.sensors.ultrasonicDist + robot.radius);
+            // 초음파 부채꼴 (Ultrasonic Cone)
+            ctx.beginPath();
+            ctx.moveTo(robot.x, robot.y);
+            ctx.arc(robot.x, robot.y, usVisualDist, robot.angle - 0.34, robot.angle + 0.34);
+            ctx.closePath();
+            const usGrad = ctx.createRadialGradient(robot.x, robot.y, 10, robot.x, robot.y, usVisualDist);
+            usGrad.addColorStop(0, 'rgba(34, 211, 238, 0.32)');
+            usGrad.addColorStop(1, 'rgba(34, 211, 238, 0.02)');
+            ctx.fillStyle = usGrad;
+            ctx.fill();
+
+            // 적외선 듀얼 빔 (IR Beams)
+            const irLen = robot.sensors.irTriggered ? usVisualDist : 68;
+            [-0.14, 0.14].forEach(offset => {
+                ctx.beginPath();
+                ctx.moveTo(robot.x, robot.y);
+                ctx.lineTo(
+                    robot.x + Math.cos(robot.angle + offset) * irLen,
+                    robot.y + Math.sin(robot.angle + offset) * irLen
+                );
+                ctx.strokeStyle = robot.sensors.irTriggered ? '#f43f5e' : 'rgba(244, 63, 94, 0.45)';
+                ctx.lineWidth = robot.sensors.irTriggered ? 2.5 : 1.2;
+                ctx.stroke();
+            });
+
+            // 9) 카메라 AI 비전 스캔 바운딩 박스 시각화
+            if (robot.sensors.cameraActive && robot.sensors.cameraBox) {
+                const box = robot.sensors.cameraBox;
+                const boxColor = box.isFood ? '#10b981' : '#f59e0b';
+
+                // 로봇 카메라에서 대상 박스로 이어지는 스캔 콘
+                ctx.beginPath();
+                ctx.moveTo(robot.x, robot.y);
+                ctx.lineTo(box.x, box.y);
+                ctx.lineTo(box.x + box.w, box.y + box.h);
+                ctx.closePath();
+                ctx.fillStyle = box.isFood ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.14)';
+                ctx.fill();
+
+                // 바운딩 박스 테두리
+                ctx.strokeStyle = boxColor;
+                ctx.lineWidth = 2.5;
+                drawRoundRect(box.x - 4, box.y - 4, box.w + 8, box.h + 8, 6);
+                ctx.stroke();
+
+                // 바운딩 박스 상단 라벨 태그
+                ctx.font = 'bold 11px "Noto Sans KR", sans-serif';
+                const textW = ctx.measureText(box.label).width + 14;
+                ctx.fillStyle = boxColor;
+                drawRoundRect(box.x - 4, box.y - 26, textW, 20, 4);
+                ctx.fill();
+
+                ctx.fillStyle = '#0f172a';
+                ctx.textAlign = 'left';
+                ctx.fillText(box.label, box.x + 3, box.y - 12);
+            }
+
+            // 10) 서빙 로봇 본체 렌더링
+            ctx.save();
+            ctx.translate(robot.x, robot.y);
+            ctx.rotate(robot.angle);
+
+            // 로봇 외곽 그림자
+            ctx.beginPath();
+            ctx.arc(0, 0, robot.radius + 3, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(99, 102, 241, 0.25)';
+            ctx.fill();
+
+            // 로봇 섀시
+            ctx.beginPath();
+            ctx.arc(0, 0, robot.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#1e293b';
+            ctx.fill();
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = robot.state === ROBOT_STATE.AVOIDING ? '#f43f5e' : '#38bdf8';
+            ctx.stroke();
+
+            // 전방 카메라 & 센서 바이저
+            ctx.fillStyle = '#38bdf8';
+            drawRoundRect(robot.radius - 7, -9, 6, 18, 3);
+            ctx.fill();
+
+            ctx.restore();
+
+            // 로봇 트레이 위에 적재된 음식 아이콘 표시
+            if (robot.carryingFoods.length > 0) {
+                ctx.font = '16px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(robot.carryingFoods.map(f => f.icon).join(''), robot.x, robot.y + 5);
+            } else {
+                ctx.fillStyle = '#f8fafc';
+                ctx.font = 'bold 10px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('AI', robot.x, robot.y + 3.5);
+            }
+
+            ctx.restore();
+        }
+
+        // 메인 애니메이션 루프
+        function animate() {
+            updateSimulation();
+            renderCanvas();
+            requestAnimationFrame(animate);
+        }
+
+        window.onload = function () {
+            initUI();
+            animate();
+        };
+    </script>
+</body>
+</html>
